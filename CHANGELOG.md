@@ -3,6 +3,19 @@
 All notable changes to this package. It follows [Semantic Versioning](https://semver.org): before 1.0 a minor
 version may break, but only with an entry here.
 
+## Unreleased
+
+### Added
+
+- The verifier accepts access tokens signed with pure ML-DSA-44 (`ML-DSA-44`) and with the composite ML-DSA-44 plus
+  Ed25519 (`ML-DSA-44-Ed25519`). Their keys come from the issuer's separate PQ key set, never from the classical one.
+  The composite verifies only when both signatures verify and never falls back to a classical key; an unavailable PQ key
+  set refuses the token. `AuthFIVerifierOptions.Algorithms` restricts what a verifier accepts.
+
+### Changed
+
+- `BouncyCastle.Cryptography` 2.4.0 to 2.7.0, which carries the final FIPS 204 ML-DSA.
+
 ## 0.2.0
 
 The first version published to NuGet. Earlier versions were added from source.
