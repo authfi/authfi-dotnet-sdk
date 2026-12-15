@@ -32,10 +32,13 @@ public sealed class AuthFIVerifierOptions
     public TimeSpan UnknownKidRefetchInterval { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    /// The token algorithms this verifier accepts for its issuer; empty means every supported one (RS256, PS256, ES256,
-    /// EdDSA, ML-DSA-44, ML-DSA-44-Ed25519). Name only what your apps sign with: any other <c>alg</c> is refused.
+    /// The algorithms the app pins this verifier to; the token never chooses. Null (the default) accepts the classical
+    /// RS256, PS256, ES256 and EdDSA, so an ML-DSA token is refused until the app names <c>ML-DSA-44</c> or
+    /// <c>ML-DSA-44-Ed25519</c>. Naming any pins the verifier to exactly the names given (classical passes only if also
+    /// named, for a migration window); a token whose <c>alg</c> is not named is refused before any key is fetched.
+    /// An empty list, <c>none</c> or an algorithm this SDK does not verify is a configuration error.
     /// </summary>
-    public IList<string> Algorithms { get; } = new List<string>();
+    public IReadOnlyList<string>? Algorithms { get; set; }
 
     /// <summary>Optional. By default the verifier makes its own client: 10 s timeout, no redirects.</summary>
     public HttpClient? HttpClient { get; set; }
@@ -45,9 +48,10 @@ public sealed class AuthFIVerifierOptions
 
 /// <summary>
 /// Verifies an AuthFI access token: a compact JWS whose <c>typ</c> is <c>at+jwt</c>, signed with RS256, PS256,
-/// ES256, EdDSA, ML-DSA-44 or the composite ML-DSA-44-Ed25519 by a key the issuer publishes, issued by the
-/// configured issuer, for a configured audience, and unexpired. The two ML-DSA algorithms are checked only against
-/// the issuer's separate PQ key set, and the composite verifies only when both of its signatures do. An ID token,
+/// ES256 or EdDSA, and with ML-DSA-44 or the composite ML-DSA-44-Ed25519 once the app names them
+/// (<see cref="AuthFIVerifierOptions.Algorithms"/>), by a key the issuer publishes, issued by the configured issuer,
+/// for a configured audience, and unexpired. The two ML-DSA algorithms are checked only against the issuer's separate
+/// PQ key set, and the composite verifies only when both of its signatures do. An ID token,
 /// a token with no or unknown kid, or one using any other algorithm is refused.
 /// </summary>
 public sealed class AuthFIVerifier
@@ -81,9 +85,11 @@ public sealed class AuthFIVerifier
         _leeway = options.Leeway;
         _tenant = string.IsNullOrEmpty(options.ExpectedTenantId) ? null : options.ExpectedTenantId;
         _time = options.TimeProvider ?? throw new AuthFIConfigurationException("A TimeProvider is required.");
-        _algorithms = new HashSet<string>(Jws.Supported, StringComparer.Ordinal);
-        if (options.Algorithms.Count > 0)
+        _algorithms = new HashSet<string>(Jws.Classical, StringComparer.Ordinal);
+        if (options.Algorithms is not null)
         {
+            if (options.Algorithms.Count == 0)
+                throw new AuthFIConfigurationException("Algorithms is empty. Omit the setting for the classical default, or name the algorithms of your app.");
             foreach (var a in options.Algorithms)
                 if (!Jws.Supported.Contains(a))
                     throw new AuthFIConfigurationException($"The algorithm '{a}' is not one this SDK verifies: {string.Join(", ", Jws.Supported.OrderBy(x => x, StringComparer.Ordinal))}.");
@@ -298,6 +304,8 @@ internal sealed class Jws
     public byte[] SigningInput = Array.Empty<byte>();
     public byte[] Signature = Array.Empty<byte>();
     public JsonDocument Payload = null!;
+
+    internal static readonly string[] Classical = { "RS256", "PS256", "ES256", "EdDSA" };
 
     internal static readonly HashSet<string> Supported = new(StringComparer.Ordinal)
     {

@@ -30,7 +30,7 @@ app.MapGet("/api/users", (HttpContext ctx) => {
 `VerifyToken`, `VerifyTokenAsync` and `Authenticate` accept an access token only when all of these hold:
 
 - it is a signed JWT (three parts, at most 16 KiB) whose `typ` is `at+jwt`, so an ID token is refused;
-- its `alg` is RS256, PS256, ES256, EdDSA, ML-DSA-44 or ML-DSA-44-Ed25519 and fits the key the issuer publishes under the
+- its `alg` is RS256, PS256, ES256 or EdDSA (and ML-DSA-44 or ML-DSA-44-Ed25519 once you name them) and fits the key the issuer publishes under the
   token's `kid`. Agent, CIBA and delegated tokens are EdDSA; `none` and HMAC algorithms are refused (see
   [Algorithms](#algorithms));
 - the signature verifies against the keys in the issuer's `jwks_uri`, found through
@@ -51,7 +51,12 @@ The two ML-DSA algorithms are checked only against the PQ key set, by `kid`, and
 the token. The composite is accepted only when both signatures verify; it is never checked as a classical token. If the
 PQ key set cannot be fetched the token is refused (`jwks_unavailable`, 503). The ML-DSA code is Bouncy Castle for .NET
 (`BouncyCastle.Cryptography` 2.7.0, managed, no OpenSSL needed). A composite token is about 3.9 KB, so size header limits
-for it. Restrict a verifier to what your apps sign with by adding to `AuthFIVerifierOptions.Algorithms`; empty means all six.
+for it.
+
+The app pins the algorithm; the token never chooses it. By default (`AuthFIVerifierOptions.Algorithms` unset) a verifier
+accepts the classical four only, so an ML-DSA token is refused until you name one. Naming any pins the verifier to exactly
+the names given (classical passes only if also named, for a migration window), and a token whose `alg` is not named is
+refused before any key is fetched. An empty list, `none` or an unknown name is an `AuthFIConfigurationException`.
 
 A refusal throws `AuthFIException` with a stable `Code` (for example `token_expired`, `token_audience_mismatch`) and the HTTP `Status` to answer with.
 

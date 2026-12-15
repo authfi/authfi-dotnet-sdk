@@ -10,7 +10,8 @@ version may break, but only with an entry here.
 - The verifier accepts access tokens signed with pure ML-DSA-44 (`ML-DSA-44`) and with the composite ML-DSA-44 plus
   Ed25519 (`ML-DSA-44-Ed25519`). Their keys come from the issuer's separate PQ key set, never from the classical one.
   The composite verifies only when both signatures verify and never falls back to a classical key; an unavailable PQ key
-  set refuses the token. `AuthFIVerifierOptions.Algorithms` restricts what a verifier accepts.
+  set refuses the token. The app pins the algorithm: by default only the classical four are accepted, and
+  `AuthFIVerifierOptions.Algorithms` pins the verifier to exactly the names given.
 
 ### Changed
 

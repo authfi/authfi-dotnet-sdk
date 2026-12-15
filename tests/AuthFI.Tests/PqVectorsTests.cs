@@ -29,6 +29,7 @@ public class PqVectorsTests
     {
         public int PqStatus = 200;
         public bool AnnouncePq;
+        public JsonArray? ExtraClassical;
         public string? PqHost;
         public StubHandler Handler { get; }
 
@@ -43,7 +44,13 @@ public class PqVectorsTests
                     if (AnnouncePq) meta["authfi_pq_jwks_uri"] = (PqHost ?? Issuer) + "/pq/keys.json";
                     return Ok(meta.ToJsonString());
                 }
-                if (path == "/.well-known/jwks.json") return Ok(Text("jwks-classical.json"));
+                if (path == "/.well-known/jwks.json")
+                {
+                    var set = JsonNode.Parse(Text("jwks-classical.json"))!;
+                    if (ExtraClassical is not null)
+                        foreach (var k in ExtraClassical) set["keys"]!.AsArray().Add(JsonNode.Parse(k!.ToJsonString()));
+                    return Ok(set.ToJsonString());
+                }
                 if (path == "/.well-known/jwks-pq.json" || path == "/pq/keys.json")
                     return PqStatus == 200 ? Ok(Text("jwks-pq.json")) : new HttpResponseMessage((HttpStatusCode)PqStatus);
                 return new HttpResponseMessage(HttpStatusCode.NotFound);
@@ -53,7 +60,11 @@ public class PqVectorsTests
         private static HttpResponseMessage Ok(string body) =>
             new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
 
-        public AuthFIVerifier Verifier(params string[] algorithms)
+        public AuthFIVerifier VerifierWithPin(string[] pin) => Build(pin);
+
+        public AuthFIVerifier Verifier(params string[] algorithms) => Build(algorithms.Length > 0 ? algorithms : null);
+
+        private AuthFIVerifier Build(string[]? algorithms)
         {
             var o = new AuthFIVerifierOptions
             {
@@ -63,7 +74,7 @@ public class PqVectorsTests
                 UnknownKidRefetchInterval = TimeSpan.Zero,
             };
             o.Audiences.Add("vectors-api");
-            foreach (var a in algorithms) o.Algorithms.Add(a);
+            if (algorithms is not null) o.Algorithms = algorithms;
             return new AuthFIVerifier(o);
         }
     }
@@ -143,11 +154,44 @@ public class PqVectorsTests
     }
 
     [Fact]
-    public void By_default_every_supported_algorithm_is_accepted()
+    public void By_default_only_the_classical_algorithms_are_accepted()
     {
         var v = new Issuer_().Verifier();
-        foreach (var n in new[] { "es256_valid", "mldsa44_valid", "composite_valid" })
-            Assert.Equal("user-1", v.Verify(Token(n)["token"]!.GetValue<string>()).Sub);
+        Assert.Equal("user-1", v.Verify(Token("es256_valid")["token"]!.GetValue<string>()).Sub);
+        foreach (var n in new[] { "mldsa44_valid", "composite_valid" })
+            Assert.Equal("token_signature_invalid", Assert.Throws<AuthFIException>(() => v.Verify(Token(n)["token"]!.GetValue<string>())).Code);
+    }
+
+    [Fact]
+    public void The_app_pins_the_algorithm_and_the_token_never_chooses_it()
+    {
+        var doc = Load("pinning.json");
+        var n = 0;
+        foreach (var c in doc["cases"]!.AsArray())
+        {
+            var issuer = new Issuer_ { ExtraClassical = doc["extra_classical_keys"]!.AsArray() };
+            var pin = c!["pin"] is JsonArray a ? a.Select(x => x!.GetValue<string>()).ToArray() : Array.Empty<string>();
+            var v = issuer.Verifier(pin);
+            var name = c["name"]!.GetValue<string>();
+            var token = c["token"]!.GetValue<string>();
+            if (c["valid"]!.GetValue<bool>())
+            {
+                Assert.True(v.Verify(token).Sub == "user-1", name);
+            }
+            else
+            {
+                var e = Assert.Throws<AuthFIException>(() => v.Verify(token));
+                Assert.Equal(("token_signature_invalid", 401), (e.Code, e.Status));
+                Assert.Empty(issuer.Handler.Requests); // refused before any key is fetched
+            }
+            n++;
+        }
+        Assert.Equal(13, n);
+        foreach (var p in doc["invalid_pins"]!.AsArray())
+        {
+            var pin = p!["pin"]!.AsArray().Select(x => x!.GetValue<string>()).ToArray();
+            Assert.Throws<AuthFIConfigurationException>(() => new Issuer_().VerifierWithPin(pin));
+        }
     }
 
     [Fact]
@@ -161,11 +205,11 @@ public class PqVectorsTests
     public void The_pq_key_set_url_announced_in_discovery_is_used_and_must_be_on_the_issuers_host()
     {
         var announced = new Issuer_ { AnnouncePq = true };
-        Assert.Equal("user-1", announced.Verifier().Verify(Token("composite_valid")["token"]!.GetValue<string>()).Sub);
+        Assert.Equal("user-1", announced.Verifier(Allowed()).Verify(Token("composite_valid")["token"]!.GetValue<string>()).Sub);
         Assert.Contains("/pq/keys.json", announced.Handler.Requests);
 
         var elsewhere = new Issuer_ { AnnouncePq = true, PqHost = "https://evil.example" };
-        var e = Assert.Throws<AuthFIException>(() => elsewhere.Verifier().Verify(Token("composite_valid")["token"]!.GetValue<string>()));
+        var e = Assert.Throws<AuthFIException>(() => elsewhere.Verifier(Allowed()).Verify(Token("composite_valid")["token"]!.GetValue<string>()));
         Assert.Equal("jwks_unavailable", e.Code);
     }
 
@@ -173,11 +217,11 @@ public class PqVectorsTests
     public void A_classical_alg_never_reads_the_pq_key_set_and_a_pq_alg_never_reads_the_classical_one()
     {
         var classicalOnly = new Issuer_();
-        classicalOnly.Verifier().Verify(Token("es256_valid")["token"]!.GetValue<string>());
+        classicalOnly.Verifier(Allowed()).Verify(Token("es256_valid")["token"]!.GetValue<string>());
         Assert.DoesNotContain("/.well-known/jwks-pq.json", classicalOnly.Handler.Requests);
 
         var pq = new Issuer_();
-        pq.Verifier().Verify(Token("composite_valid")["token"]!.GetValue<string>());
+        pq.Verifier(Allowed()).Verify(Token("composite_valid")["token"]!.GetValue<string>());
         Assert.DoesNotContain("/.well-known/jwks.json", pq.Handler.Requests);
     }
 
