@@ -9,7 +9,10 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
     <PackageReference Include="xunit" Version="2.9.2" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
-    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="vectors/*.json" CopyToOutputDirectory="PreserveNewest" LinkBase="vectors" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../AuthFI.csproj" />

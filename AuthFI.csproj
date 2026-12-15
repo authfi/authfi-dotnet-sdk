@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <PackageId>AuthFI</PackageId>
     <Version>0.2.0</Version>
-    <Description>AuthFI .NET SDK: strict access-token verification (RS256, PS256, ES256, EdDSA) and RBAC checks</Description>
+    <Description>AuthFI .NET SDK: strict access-token verification (RS256, PS256, ES256, EdDSA, ML-DSA-44 and composite ML-DSA-44+Ed25519) and RBAC checks</Description>
     <Authors>AuthFI</Authors>
     <PackageProjectUrl>https://authfi.io</PackageProjectUrl>
     <PackageReadmeFile>README.md</PackageReadmeFile>
@@ -30,6 +30,6 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="BouncyCastle.Cryptography" Version="2.4.0" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
   </ItemGroup>
 </Project>

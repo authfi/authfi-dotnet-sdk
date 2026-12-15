@@ -31,6 +31,15 @@ public sealed class AuthFIVerifierOptions
     /// <summary>The least time between refetches caused by an unknown kid, so random kids cannot drive the key endpoint.</summary>
     public TimeSpan UnknownKidRefetchInterval { get; set; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>
+    /// The algorithms the app pins this verifier to; the token never chooses. Null (the default) accepts the classical
+    /// RS256, PS256, ES256 and EdDSA, so an ML-DSA token is refused until the app names <c>ML-DSA-44</c> or
+    /// <c>ML-DSA-44-Ed25519</c>. Naming any pins the verifier to exactly the names given (classical passes only if also
+    /// named, for a migration window); a token whose <c>alg</c> is not named is refused before any key is fetched.
+    /// An empty list, <c>none</c> or an algorithm this SDK does not verify is a configuration error.
+    /// </summary>
+    public IReadOnlyList<string>? Algorithms { get; set; }
+
     /// <summary>Optional. By default the verifier makes its own client: 10 s timeout, no redirects.</summary>
     public HttpClient? HttpClient { get; set; }
 
@@ -39,8 +48,11 @@ public sealed class AuthFIVerifierOptions
 
 /// <summary>
 /// Verifies an AuthFI access token: a compact JWS whose <c>typ</c> is <c>at+jwt</c>, signed with RS256, PS256,
-/// ES256 or EdDSA by a key the issuer publishes, issued by the configured issuer, for a configured audience,
-/// and unexpired. An ID token, a token with no or unknown kid, or one using any other algorithm is refused.
+/// ES256 or EdDSA, and with ML-DSA-44 or the composite ML-DSA-44-Ed25519 once the app names them
+/// (<see cref="AuthFIVerifierOptions.Algorithms"/>), by a key the issuer publishes, issued by the configured issuer,
+/// for a configured audience, and unexpired. The two ML-DSA algorithms are checked only against the issuer's separate
+/// PQ key set, and the composite verifies only when both of its signatures do. An ID token,
+/// a token with no or unknown kid, or one using any other algorithm is refused.
 /// </summary>
 public sealed class AuthFIVerifier
 {
@@ -52,6 +64,8 @@ public sealed class AuthFIVerifier
     private readonly TimeSpan _leeway;
     private readonly TimeProvider _time;
     private readonly KeyStore _keys;
+    private readonly KeyStore _pqKeys;
+    private readonly HashSet<string> _algorithms;
 
     public AuthFIVerifier(AuthFIVerifierOptions options)
     {
@@ -71,7 +85,21 @@ public sealed class AuthFIVerifier
         _leeway = options.Leeway;
         _tenant = string.IsNullOrEmpty(options.ExpectedTenantId) ? null : options.ExpectedTenantId;
         _time = options.TimeProvider ?? throw new AuthFIConfigurationException("A TimeProvider is required.");
-        _keys = new KeyStore(_issuer, options.HttpClient, options.KeyCacheLifetime, options.UnknownKidRefetchInterval, _time);
+        _algorithms = new HashSet<string>(Jws.Classical, StringComparer.Ordinal);
+        if (options.Algorithms is not null)
+        {
+            if (options.Algorithms.Count == 0)
+                throw new AuthFIConfigurationException("Algorithms is empty. Omit the setting for the classical default, or name the algorithms of your app.");
+            foreach (var a in options.Algorithms)
+                if (!Jws.Supported.Contains(a))
+                    throw new AuthFIConfigurationException($"The algorithm '{a}' is not one this SDK verifies: {string.Join(", ", Jws.Supported.OrderBy(x => x, StringComparer.Ordinal))}.");
+            _algorithms = new HashSet<string>(options.Algorithms, StringComparer.Ordinal);
+        }
+        var http = options.HttpClient;
+        _keys = new KeyStore(_issuer, http, options.KeyCacheLifetime, options.UnknownKidRefetchInterval, _time,
+            "jwks_uri", null, VerificationKey.FromJwk);
+        _pqKeys = new KeyStore(_issuer, http, options.KeyCacheLifetime, options.UnknownKidRefetchInterval, _time,
+            "authfi_pq_jwks_uri", "/.well-known/jwks-pq.json", PqKeys.FromJwk);
     }
 
     public string Issuer => _issuer;
@@ -83,8 +111,8 @@ public sealed class AuthFIVerifier
 
     public AuthFIClaims Verify(Secret token)
     {
-        var jws = Jws.Parse(token?.Reveal() ?? "");
-        var key = _keys.Find(jws.Kid);
+        var jws = Jws.Parse(token?.Reveal() ?? "", _algorithms);
+        var key = StoreFor(jws.Alg).Find(jws.Kid);
         return Finish(jws, key);
     }
 
@@ -93,10 +121,13 @@ public sealed class AuthFIVerifier
 
     public async Task<AuthFIClaims> VerifyAsync(Secret token, CancellationToken ct = default)
     {
-        var jws = Jws.Parse(token?.Reveal() ?? "");
-        var key = await _keys.FindAsync(jws.Kid, ct).ConfigureAwait(false);
+        var jws = Jws.Parse(token?.Reveal() ?? "", _algorithms);
+        var key = await StoreFor(jws.Alg).FindAsync(jws.Kid, ct).ConfigureAwait(false);
         return Finish(jws, key);
     }
+
+    /// <summary>ML-DSA keys live only in the PQ key set and classical keys only in the classical one: no alg falls back to the other.</summary>
+    private KeyStore StoreFor(string alg) => PqKeys.IsPq(alg) ? _pqKeys : _keys;
 
     private AuthFIClaims Finish(Jws jws, VerificationKey? key)
     {
@@ -274,9 +305,14 @@ internal sealed class Jws
     public byte[] Signature = Array.Empty<byte>();
     public JsonDocument Payload = null!;
 
-    private static readonly HashSet<string> Algs = new(StringComparer.Ordinal) { "RS256", "PS256", "ES256", "EdDSA" };
+    internal static readonly string[] Classical = { "RS256", "PS256", "ES256", "EdDSA" };
 
-    public static Jws Parse(string raw)
+    internal static readonly HashSet<string> Supported = new(StringComparer.Ordinal)
+    {
+        "RS256", "PS256", "ES256", "EdDSA", PqKeys.MlDsa44, PqKeys.Composite,
+    };
+
+    public static Jws Parse(string raw, HashSet<string> algs)
     {
         if (string.IsNullOrEmpty(raw)) throw new AuthFIException("token_missing", "No credential.", 401);
         if (raw.Length > AuthFIVerifier.MaxTokenChars)
@@ -306,7 +342,7 @@ internal sealed class Jws
                 throw new AuthFIException("token_malformed", "The header is not a JSON object.", 401);
 
             var alg = HeaderString(header, "alg");
-            if (alg is null || !Algs.Contains(alg))
+            if (alg is null || !algs.Contains(alg))
                 throw new AuthFIException("token_signature_invalid", "The algorithm is not accepted.", 401);
 
             var typ = HeaderString(header, "typ");
@@ -506,6 +542,9 @@ internal sealed class KeyStore
     private readonly TimeSpan _lifetime;
     private readonly TimeSpan _unknownKidInterval;
     private readonly TimeProvider _time;
+    private readonly string _uriMember;
+    private readonly string? _fallbackPath;
+    private readonly Func<JsonElement, VerificationKey?> _parse;
     private readonly object _lock = new();
     private readonly SemaphoreSlim _gate = new(1, 1);
 
@@ -514,8 +553,12 @@ internal sealed class KeyStore
     private DateTimeOffset _attemptedAt;
     private bool _lastFailed;
 
-    public KeyStore(string issuer, HttpClient? http, TimeSpan lifetime, TimeSpan unknownKidInterval, TimeProvider time)
+    public KeyStore(string issuer, HttpClient? http, TimeSpan lifetime, TimeSpan unknownKidInterval, TimeProvider time,
+        string uriMember, string? fallbackPath, Func<JsonElement, VerificationKey?> parse)
     {
+        _uriMember = uriMember;
+        _fallbackPath = fallbackPath;
+        _parse = parse;
         _issuer = issuer;
         _scheme = new Uri(issuer).Scheme;
         _host = new Uri(issuer).Host;
@@ -620,10 +663,14 @@ internal sealed class KeyStore
                 var root = doc.RootElement;
                 if (root.ValueKind != JsonValueKind.Object
                     || !root.TryGetProperty("issuer", out var iss) || iss.ValueKind != JsonValueKind.String
-                    || iss.GetString()!.TrimEnd('/') != _issuer
-                    || !root.TryGetProperty("jwks_uri", out var ju) || ju.ValueKind != JsonValueKind.String)
+                    || iss.GetString()!.TrimEnd('/') != _issuer)
                     throw new AuthFIException("jwks_unavailable", "The discovery document does not belong to this issuer.", 503);
-                jwksUri = ju.GetString()!;
+                if (root.TryGetProperty(_uriMember, out var ju) && ju.ValueKind == JsonValueKind.String)
+                    jwksUri = ju.GetString()!;
+                else if (_fallbackPath is not null)
+                    jwksUri = _issuer + _fallbackPath;
+                else
+                    throw new AuthFIException("jwks_unavailable", "The discovery document does not belong to this issuer.", 503);
             }
             if (!Uri.TryCreate(jwksUri, UriKind.Absolute, out var u) || u.Scheme != _scheme || !string.IsNullOrEmpty(u.UserInfo)
                 || !string.Equals(u.Host, _host, StringComparison.OrdinalIgnoreCase))
@@ -639,7 +686,7 @@ internal sealed class KeyStore
                     throw new AuthFIException("jwks_unavailable", "The key set is malformed.", 503);
                 foreach (var jwk in arr.EnumerateArray())
                 {
-                    var k = VerificationKey.FromJwk(jwk);
+                    var k = _parse(jwk);
                     if (k is null) continue;
                     if (!byKid.TryAdd(k.Kid, k)) dup.Add(k.Kid);
                 }
