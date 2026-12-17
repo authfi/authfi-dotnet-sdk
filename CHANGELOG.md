@@ -13,6 +13,10 @@ version may break, but only with an entry here.
   set refuses the token. The app pins the algorithm: by default only the classical four are accepted, and
   `AuthFIVerifierOptions.Algorithms` pins the verifier to exactly the names given.
 
+- Opt-in `AuthFIVerifierOptions.AcceptMlDsa87AgentTokens` (default false) verifies agent access tokens signed with pure
+  ML-DSA-87 (`ML-DSA-87`). Keys come only from the PQ key set, the key fixes the algorithm and the header must equal it,
+  with no fallback. Off, behaviour is unchanged.
+
 ### Changed
 
 - `BouncyCastle.Cryptography` 2.4.0 to 2.7.0, which carries the final FIPS 204 ML-DSA.

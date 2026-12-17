@@ -58,6 +58,15 @@ accepts the classical four only, so an ML-DSA token is refused until you name on
 the names given (classical passes only if also named, for a migration window), and a token whose `alg` is not named is
 refused before any key is fetched. An empty list, `none` or an unknown name is an `AuthFIConfigurationException`.
 
+### ML-DSA-87 agent tokens (opt-in)
+
+AuthFI can sign an agent's access token with the project's ML-DSA-87 key. Set `AuthFIVerifierOptions.AcceptMlDsa87AgentTokens = true`
+to verify them; it is off by default, and then `ML-DSA-87` is on no allow-list and its keys are not read, so an existing app
+behaves as before. When on, the verifier also accepts `ML-DSA-87` (pure FIPS 204, empty context, no pre-hash), by the same rules as
+ML-DSA-44: the key found by `kid` in the PQ key set (`kty` `AKP`, `alg` `ML-DSA-87`, 2,592-byte public key) fixes the algorithm, the
+token header must equal it, and there is no fallback to another key or algorithm. A signature is 4,627 bytes, so a token is about
+6.4 KB: size header limits for it. An ML-DSA-87 key never verifies an ML-DSA-44 or composite token, or the reverse.
+
 A refusal throws `AuthFIException` with a stable `Code` (for example `token_expired`, `token_audience_mismatch`) and the HTTP `Status` to answer with.
 
 The audience is required. AuthFI's own audiences, meaning the issuer, any URL on its host and the first-party client ids,

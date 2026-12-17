@@ -40,6 +40,15 @@ public sealed class AuthFIVerifierOptions
     /// </summary>
     public IReadOnlyList<string>? Algorithms { get; set; }
 
+    /// <summary>
+    /// Opt in to pure ML-DSA-87 (FIPS 204, empty context) access tokens, which AuthFI signs for agents with the project's
+    /// ML-DSA-87 key. Default false: <c>ML-DSA-87</c> is then on no allow-list and its keys are not read from the PQ key
+    /// set, so nothing changes for an existing app. When true the verifier accepts <c>ML-DSA-87</c> in addition to the
+    /// algorithms above, by the same rules as ML-DSA-44: the key, found by <c>kid</c> in the PQ key set only, fixes the
+    /// algorithm, the header must equal it, and there is no fallback to another key or algorithm.
+    /// </summary>
+    public bool AcceptMlDsa87AgentTokens { get; set; }
+
     /// <summary>Optional. By default the verifier makes its own client: 10 s timeout, no redirects.</summary>
     public HttpClient? HttpClient { get; set; }
 
@@ -91,15 +100,17 @@ public sealed class AuthFIVerifier
             if (options.Algorithms.Count == 0)
                 throw new AuthFIConfigurationException("Algorithms is empty. Omit the setting for the classical default, or name the algorithms of your app.");
             foreach (var a in options.Algorithms)
-                if (!Jws.Supported.Contains(a))
+                if (!Jws.Supported.Contains(a) && !(options.AcceptMlDsa87AgentTokens && PqKeys.IsMlDsa87(a)))
                     throw new AuthFIConfigurationException($"The algorithm '{a}' is not one this SDK verifies: {string.Join(", ", Jws.Supported.OrderBy(x => x, StringComparer.Ordinal))}.");
             _algorithms = new HashSet<string>(options.Algorithms, StringComparer.Ordinal);
         }
+        var accept87 = options.AcceptMlDsa87AgentTokens;
+        if (accept87) _algorithms.Add(PqKeys.MlDsa87);
         var http = options.HttpClient;
         _keys = new KeyStore(_issuer, http, options.KeyCacheLifetime, options.UnknownKidRefetchInterval, _time,
             "jwks_uri", null, VerificationKey.FromJwk);
         _pqKeys = new KeyStore(_issuer, http, options.KeyCacheLifetime, options.UnknownKidRefetchInterval, _time,
-            "authfi_pq_jwks_uri", "/.well-known/jwks-pq.json", PqKeys.FromJwk);
+            "authfi_pq_jwks_uri", "/.well-known/jwks-pq.json", j => PqKeys.FromJwk(j, accept87));
     }
 
     public string Issuer => _issuer;
@@ -127,7 +138,7 @@ public sealed class AuthFIVerifier
     }
 
     /// <summary>ML-DSA keys live only in the PQ key set and classical keys only in the classical one: no alg falls back to the other.</summary>
-    private KeyStore StoreFor(string alg) => PqKeys.IsPq(alg) ? _pqKeys : _keys;
+    private KeyStore StoreFor(string alg) => PqKeys.IsPq(alg) || PqKeys.IsMlDsa87(alg) ? _pqKeys : _keys;
 
     private AuthFIClaims Finish(Jws jws, VerificationKey? key)
     {
