@@ -43,8 +43,8 @@ public sealed class AuthFIVerifierOptions
     /// <summary>
     /// Opt in to pure ML-DSA-87 (FIPS 204, empty context) access tokens, which AuthFI signs for agents with the project's
     /// ML-DSA-87 key. Default false: <c>ML-DSA-87</c> is then on no allow-list and its keys are not read from the PQ key
-    /// set, so nothing changes for an existing app. When true the verifier accepts <c>ML-DSA-87</c> in addition to the
-    /// algorithms above, by the same rules as ML-DSA-44: the key, found by <c>kid</c> in the PQ key set only, fixes the
+    /// set, so nothing changes for an existing app. When true and <see cref="Algorithms"/> is unset the verifier accepts
+    /// <c>ML-DSA-87</c> in addition to the classical four; when <see cref="Algorithms"/> is set, <c>ML-DSA-87</c> is accepted only if named there. By the same rules as ML-DSA-44: the key, found by <c>kid</c> in the PQ key set only, fixes the
     /// algorithm, the header must equal it, and there is no fallback to another key or algorithm.
     /// </summary>
     public bool AcceptMlDsa87AgentTokens { get; set; }
@@ -105,7 +105,7 @@ public sealed class AuthFIVerifier
             _algorithms = new HashSet<string>(options.Algorithms, StringComparer.Ordinal);
         }
         var accept87 = options.AcceptMlDsa87AgentTokens;
-        if (accept87) _algorithms.Add(PqKeys.MlDsa87);
+        if (accept87 && options.Algorithms is null) _algorithms.Add(PqKeys.MlDsa87); // a pinned list names its own algorithms
         var http = options.HttpClient;
         _keys = new KeyStore(_issuer, http, options.KeyCacheLifetime, options.UnknownKidRefetchInterval, _time,
             "jwks_uri", null, VerificationKey.FromJwk);

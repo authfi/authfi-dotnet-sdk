@@ -61,7 +61,7 @@ refused before any key is fetched. An empty list, `none` or an unknown name is a
 ### ML-DSA-87 agent tokens (opt-in)
 
 AuthFI can sign an agent's access token with the project's ML-DSA-87 key. Set `AuthFIVerifierOptions.AcceptMlDsa87AgentTokens = true`
-to verify them; it is off by default, and then `ML-DSA-87` is on no allow-list and its keys are not read, so an existing app
+to verify them (with `Algorithms` unset it adds ML-DSA-87 to the classical four; with `Algorithms` set, name `ML-DSA-87` in it); it is off by default, and then `ML-DSA-87` is on no allow-list and its keys are not read, so an existing app
 behaves as before. When on, the verifier also accepts `ML-DSA-87` (pure FIPS 204, empty context, no pre-hash), by the same rules as
 ML-DSA-44: the key found by `kid` in the PQ key set (`kty` `AKP`, `alg` `ML-DSA-87`, 2,592-byte public key) fixes the algorithm, the
 token header must equal it, and there is no fallback to another key or algorithm. A signature is 4,627 bytes, so a token is about

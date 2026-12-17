@@ -108,7 +108,7 @@ public class Mldsa87Tests
         Assert.Equal(Expected.Count + 1, Vectors()["tokens"]!.AsArray().Count);
         foreach (var (name, want) in Expected)
         {
-            var e = Assert.Throws<AuthFIException>(() => new Served().Verifier(true, "ES256", "ML-DSA-44", "ML-DSA-44-Ed25519").Verify(Tok(name)));
+            var e = Assert.Throws<AuthFIException>(() => new Served().Verifier(true, "ES256", "ML-DSA-44", "ML-DSA-44-Ed25519", "ML-DSA-87").Verify(Tok(name)));
             Assert.Equal(want, (e.Code, e.Status));
         }
     }
@@ -126,6 +126,17 @@ public class Mldsa87Tests
         var pinned = new Served();
         Assert.Throws<AuthFIException>(() => pinned.Verifier(false, "ES256", "ML-DSA-44", "ML-DSA-44-Ed25519").Verify(Tok("mldsa87_valid")));
         Assert.Empty(pinned.Handler.Requests);
+    }
+
+    [Fact]
+    public void A_pinned_list_that_does_not_name_ML_DSA_87_still_refuses_it_with_the_opt_in_on()
+    {
+        var s = new Served();
+        var e = Assert.Throws<AuthFIException>(() => s.Verifier(true, "ES256").Verify(Tok("mldsa87_valid")));
+        Assert.Equal(("token_signature_invalid", 401), (e.Code, e.Status));
+        Assert.Empty(s.Handler.Requests);
+        Assert.Equal("user-1", new Served().Verifier(true).Verify(Tok("mldsa87_valid")).Sub);
+        Assert.Equal("user-1", new Served().Verifier(true, "ML-DSA-87").Verify(Tok("mldsa87_valid")).Sub);
     }
 
     [Fact]
@@ -147,7 +158,7 @@ public class Mldsa87Tests
         foreach (var n in new[] { "mldsa44_valid", "composite_valid" })
             Assert.Equal("token_signature_invalid",
                 Assert.Throws<AuthFIException>(() => v.Verify(pq.Single(t => t!["name"]!.GetValue<string>() == n)!["token"]!.GetValue<string>())).Code);
-        var all = new Served().Verifier(true, "ML-DSA-44", "ML-DSA-44-Ed25519");
+        var all = new Served().Verifier(true, "ML-DSA-44", "ML-DSA-44-Ed25519", "ML-DSA-87");
         Assert.Equal("user-1", all.Verify(pq.Single(t => t!["name"]!.GetValue<string>() == "mldsa44_valid")!["token"]!.GetValue<string>()).Sub);
         Assert.Equal("user-1", all.Verify(pq.Single(t => t!["name"]!.GetValue<string>() == "composite_valid")!["token"]!.GetValue<string>()).Sub);
         Assert.Equal("user-1", all.Verify(Tok("mldsa87_valid")).Sub);
