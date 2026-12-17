@@ -7,16 +7,19 @@ namespace AuthFI;
 
 /// <summary>
 /// The post-quantum JWS algorithms AuthFI issues: pure ML-DSA-44 (FIPS 204, empty context) and the composite
-/// ML-DSA-44 plus Ed25519. The composite checks both halves over one message representative and accepts only when
+/// ML-DSA-44 plus Ed25519, and, only when the app opts in, pure ML-DSA-87. The composite checks both halves over one message representative and accepts only when
 /// both pass; a signature of any other length is refused. Every failure is <c>false</c>, never an exception.
 /// </summary>
 internal static class PqKeys
 {
     public const string MlDsa44 = "ML-DSA-44";
     public const string Composite = "ML-DSA-44-Ed25519";
+    public const string MlDsa87 = "ML-DSA-87";
 
     internal const int MlDsaPublicKey = 1312;
     internal const int MlDsaSignature = 2420;
+    internal const int MlDsa87PublicKey = 2592;
+    internal const int MlDsa87Signature = 4627;
     internal const int Ed25519PublicKey = 32;
     internal const int Ed25519Signature = 64;
 
@@ -28,10 +31,14 @@ internal static class PqKeys
     /// <summary>True when <paramref name="alg"/> is a post-quantum algorithm this SDK verifies.</summary>
     public static bool IsPq(string alg) => alg == MlDsa44 || alg == Composite;
 
+    /// <summary>True for pure ML-DSA-87, which a verifier accepts only when the app opted in (<c>AcceptMlDsa87AgentTokens</c>).</summary>
+    public static bool IsMlDsa87(string alg) => alg == MlDsa87;
+
     /// <summary>The public key length a key of this algorithm must have, or -1 for an unknown algorithm.</summary>
     public static int PublicKeySize(string alg) => alg switch
     {
         MlDsa44 => MlDsaPublicKey,
+        MlDsa87 => MlDsa87PublicKey,
         Composite => MlDsaPublicKey + Ed25519PublicKey,
         _ => -1,
     };
@@ -45,6 +52,8 @@ internal static class PqKeys
             if (context.Length > 255 || pub.Length != PublicKeySize(alg)) return false;
             if (alg == MlDsa44)
                 return signature.Length == MlDsaSignature && MlDsa(pub, message, context, signature);
+            if (alg == MlDsa87)
+                return signature.Length == MlDsa87Signature && MlDsa(pub, message, context, signature, MLDsaParameters.ml_dsa_87);
             if (alg != Composite || signature.Length != MlDsaSignature + Ed25519Signature) return false;
 
             var mp = Representative(message, context);
@@ -71,10 +80,11 @@ internal static class PqKeys
         return o;
     }
 
-    internal static bool MlDsa(byte[] pub, byte[] message, byte[] context, byte[] signature)
+    internal static bool MlDsa(byte[] pub, byte[] message, byte[] context, byte[] signature, MLDsaParameters? parameters = null)
     {
-        var key = MLDsaPublicKeyParameters.FromEncoding(MLDsaParameters.ml_dsa_44, pub);
-        var signer = new MLDsaSigner(MLDsaParameters.ml_dsa_44, false);
+        parameters ??= MLDsaParameters.ml_dsa_44;
+        var key = MLDsaPublicKeyParameters.FromEncoding(parameters, pub);
+        var signer = new MLDsaSigner(parameters, false);
         signer.Init(false, new ParametersWithContext(key, context));
         signer.BlockUpdate(message, 0, message.Length);
         return signer.VerifySignature(signature);
@@ -93,7 +103,7 @@ internal static class PqKeys
     /// <c>kty</c>, an algorithm this SDK does not verify, a missing kid or alg, a public key of the wrong length,
     /// <c>use</c> other than sig, or any private member.
     /// </summary>
-    public static VerificationKey? FromJwk(JsonElement jwk)
+    public static VerificationKey? FromJwk(JsonElement jwk, bool acceptMlDsa87 = false)
     {
         try
         {
@@ -105,11 +115,12 @@ internal static class PqKeys
             var alg = S("alg");
             var use = S("use");
             var pubText = S("pub");
-            if (S("kty") != "AKP" || string.IsNullOrEmpty(kid) || alg is null || !IsPq(alg) || pubText is null) return null;
+            if (S("kty") != "AKP" || string.IsNullOrEmpty(kid) || alg is null || !(IsPq(alg) || (acceptMlDsa87 && IsMlDsa87(alg))) || pubText is null) return null;
             if (use is not null && use != "sig") return null;
             var pub = B64.Decode(pubText);
             if (pub.Length != PublicKeySize(alg)) return null;
-            MLDsaPublicKeyParameters.FromEncoding(MLDsaParameters.ml_dsa_44, pub[..MlDsaPublicKey]); // refuses a malformed key now, not per token
+            if (alg == MlDsa87) MLDsaPublicKeyParameters.FromEncoding(MLDsaParameters.ml_dsa_87, pub);
+            else MLDsaPublicKeyParameters.FromEncoding(MLDsaParameters.ml_dsa_44, pub[..MlDsaPublicKey]); // refuses a malformed key now, not per token
             return new VerificationKey
             {
                 Kid = kid,
