@@ -23,7 +23,7 @@ version may break, but only with an entry here.
 
 ## 0.2.0
 
-The first version published to NuGet. Earlier versions were added from source.
+Add it from source, as the [README](README.md#install) shows.
 
 ### Added
 
